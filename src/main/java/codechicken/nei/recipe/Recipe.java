@@ -237,9 +237,26 @@ public class Recipe {
             return items;
         }
 
+        // cached hash, 0 = not computed yet (racy single-check, like String.hashCode)
+        private int hash;
+
         @Override
         public int hashCode() {
-            return Objects.hashCode(this.handlerName, this.ingredients.size());
+            int h = this.hash;
+
+            if (h == 0) {
+                // must stay consistent with equals(): handler + every ingredient (result is ignored on purpose,
+                // equals only compares it for shaped recipes)
+                h = Objects.hashCode(this.handlerName, this.ingredients.size());
+
+                for (ItemStack ingredient : this.ingredients) {
+                    h = 31 * h + StackInfo.equalityHash(ingredient);
+                }
+
+                this.hash = h = h == 0 ? 1 : h;
+            }
+
+            return h;
         }
 
         @Override
@@ -255,6 +272,10 @@ public class Recipe {
                 }
 
                 if (this.ingredients.size() != anRecipeId.ingredients.size()) {
+                    return false;
+                }
+
+                if (hashCode() != anRecipeId.hashCode()) {
                     return false;
                 }
 

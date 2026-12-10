@@ -128,6 +128,24 @@ public class StackInfo {
         return nbTag != null ? nbTag.getLong("Count") : 0;
     }
 
+    /**
+     * Hash code consistent with {@link #equalItemAndNBT(ItemStack, ItemStack, boolean) equalItemAndNBT(a, b, true)}:
+     * stacks that compare equal there always get the same value. Allocates, so callers should cache it.
+     */
+    public static int equalityHash(ItemStack stack) {
+        if (stack == null) {
+            return 0;
+        }
+
+        if (isFluidDisplayItem(stack)) {
+            final FluidStack fluid = getFluid(stack);
+            return fluid == null || fluid.getFluid() == null ? 1 : fluid.getFluid().getName().hashCode();
+        }
+
+        final NBTTagCompound nbTag = itemStackToNBT(stack, false);
+        return nbTag == null ? 2 : nbTag.hashCode();
+    }
+
     public static boolean equalItemAndNBT(ItemStack stackA, ItemStack stackB, boolean useNBT) {
         if (stackA == null || stackB == null) {
             return false;

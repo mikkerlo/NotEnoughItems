@@ -585,7 +585,7 @@ public class GuiCraftingTree extends GuiContainer implements INEIGuiHandler, IGu
 
         for (ItemTreeSlot node : this.canvas.graph.childrenOf.keySet()) {
 
-            if (this.canvas.graph.roots.contains(node)) {
+            if (this.canvas.graph.rootSet.contains(node)) {
                 continue;
             }
 
@@ -858,7 +858,7 @@ public class GuiCraftingTree extends GuiContainer implements INEIGuiHandler, IGu
         if (NEIClientUtils.controlKey()) {
             final ItemTreeSlot node = this.canvas.getNodeMouseOver(mouse);
 
-            if (this.canvas.graph.roots.contains(node)) {
+            if (this.canvas.graph.rootSet.contains(node)) {
                 final BookmarkItem item = node.ingrItem;
                 final RecipeId recipeId = item.recipeId;
 
@@ -916,6 +916,10 @@ public class GuiCraftingTree extends GuiContainer implements INEIGuiHandler, IGu
     @Override
     public boolean onHotkeyPressed() {
 
+        if (KeyManager.isKeyDown("bookmark.pull_items") && pullHoveredFromFirstScreen(NEIClientUtils.shiftKey())) {
+            return true;
+        }
+
         if (this.statsPanelVisible && KeyManager.isKeyDown("recipe.recipe")) {
             final Point2D mouse = getMousePosition();
             final Widget widget = this.statsPanel.getWidgetUnderMouse((int) mouse.getX(), (int) mouse.getY());
@@ -928,6 +932,100 @@ public class GuiCraftingTree extends GuiContainer implements INEIGuiHandler, IGu
         }
 
         return false;
+    }
+
+    /**
+     * Pull the hovered tree item (node or ingredient stat, with the amount shown) from the container this tree was
+     * opened over. The tree is its own screen, so switch back to that container, pull, then reopen the tree.
+     */
+    private boolean pullHoveredFromFirstScreen(boolean onlyMissing) {
+        final GuiContainer firstGui = getFirstScreen();
+
+        if (firstGui == null || codechicken.nei.BookmarkContainerInfo.getBookmarkContainerHandler(firstGui) == null) {
+            return false;
+        }
+
+        final java.awt.Point mouse = GuiDraw.getMousePosition();
+        codechicken.nei.recipe.chain.RecipeChainMath math = null;
+
+        // "Crafting" stats slot: pull only the ingredients of that recipe for the shown multiplier.
+        // Built as plain items (no recipe chain), so already-crafted outputs in storage are not pulled instead,
+        // and machine-kept items (programmed circuits, molds: 0 per craft) are skipped.
+        if (this.statsPanelVisible && this.statsPanel.getWidgetUnderMouse(mouse.x, mouse.y) instanceof StatsPanel.ItemStatsSlot slot
+                && slot.recipeId != null) {
+            final long multiplier = Math.max(1, slot.multiplier);
+            final List<BookmarkItem> items = new ArrayList<>();
+
+            // Prefer the group's own ingredient bookmarks for this recipe: they hold the permutation the player
+            // chose (e.g. which rubber ring), and preferredItems holds the one the tree math actually expects.
+            if (this.math != null) {
+                for (BookmarkItem ingr : this.math.recipeIngredients) {
+                    if (!slot.recipeId.equals(ingr.recipeId)) {
+                        continue;
+                    }
+
+                    final BookmarkItem pref = this.math.preferredItems.get(ingr);
+                    final ItemStack expected = pref != null ? pref.itemStack : ingr.itemStack;
+
+                    if (StackInfo.isFluidDisplayItem(expected)) {
+                        continue;
+                    }
+
+                    final long amount = ingr.getAmount(multiplier, expected);
+
+                    if (amount > 0) {
+                        items.add(BookmarkItem.of(-3, StackInfo.withAmount(expected, amount)));
+                    }
+                }
+            }
+
+            final Recipe recipe = items.isEmpty() ? Recipe.of(slot.recipeId) : null;
+
+            if (recipe != null) {
+                final codechicken.nei.ItemStackSet ingredients = new codechicken.nei.ItemStackSet();
+
+                for (Recipe.RecipeIngredient ingr : recipe.getIngredients()) {
+                    ingredients.add(ingr.getItemStack());
+                }
+
+                for (ItemStack ingrStack : ingredients.values()) {
+                    if (StackInfo.isFluidDisplayItem(ingrStack)) {
+                        continue;
+                    }
+
+                    final BookmarkItem ingrItem = BookmarkItem
+                            .builder(-3, ingrStack, recipe, BookmarkItemType.INGREDIENT).multiplier(multiplier)
+                            .build();
+                    final long amount = ingrItem.getAmount();
+
+                    if (amount > 0) {
+                        items.add(BookmarkItem.of(-3, ingrItem.getItemStack(amount)));
+                    }
+                }
+            }
+
+            if (!items.isEmpty()) {
+                math = codechicken.nei.recipe.chain.RecipeChainMath.of(items, Collections.emptySet());
+            }
+
+        } else {
+            final ItemStack hovered = getItemStackMouseOver(mouse.x, mouse.y);
+
+            if (hovered != null && !StackInfo.isFluidDisplayItem(hovered) && StackInfo.getAmount(hovered) > 0) {
+                math = codechicken.nei.recipe.chain.RecipeChainMath
+                        .of(java.util.Arrays.asList(BookmarkItem.of(-3, hovered.copy())), Collections.emptySet());
+            }
+        }
+
+        if (math == null) {
+            return false;
+        }
+
+        this.mc.displayGuiScreen(firstGui);
+        codechicken.nei.ItemPanels.bookmarkPanel.pullBookmarkItems(math, onlyMissing);
+        this.mc.displayGuiScreen(this);
+
+        return true;
     }
 
     private String getHandlerTitle(String handlerName) {
@@ -1123,7 +1221,7 @@ public class GuiCraftingTree extends GuiContainer implements INEIGuiHandler, IGu
                         NEIClientUtils.translate("bookmark.tree.item.toggle_recipe"));
             }
 
-            if (this.canvas.graph.roots.contains(this.hoveredNode)) {
+            if (this.canvas.graph.rootSet.contains(this.hoveredNode)) {
                 hotkeys.put(
                         NEIClientUtils.getKeyName(
                                 NEIClientUtils.CTRL_HASH,

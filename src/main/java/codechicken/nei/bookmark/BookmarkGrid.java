@@ -7,12 +7,15 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.WeakHashMap;
 import java.util.stream.Collectors;
 
@@ -30,6 +33,8 @@ import codechicken.nei.ItemsGrid.MouseContext;
 import codechicken.nei.LayoutManager;
 import codechicken.nei.NEIClientConfig;
 import codechicken.nei.NEIClientUtils;
+import codechicken.nei.SearchField;
+import codechicken.nei.api.ItemFilter;
 import codechicken.nei.bookmark.BookmarkItem.BookmarkItemType;
 import codechicken.nei.recipe.Recipe;
 import codechicken.nei.recipe.Recipe.RecipeId;
@@ -88,6 +93,9 @@ public class BookmarkGrid extends ItemsGrid<BookmarksGridSlot, BookmarkGrid.Book
     public static final Color GROUP_NONE_COLOR = new Color(0xff666666, true);
     public static final Color RECIPE_COLOR = new Color(0x99A033A0, true);
     public static final Color PLACEHOLDER_COLOR = new Color(0x66222222, true);
+    protected static final Color SEARCH_MATCH_COLOR = new Color(0x77FFD000, true);
+    protected static final Color SEARCH_OUTLINE_COLOR = new Color(0xFFFFD000, true);
+    protected static final Color SEARCH_DIM_COLOR = new Color(0xAA000000, true);
 
     public static final int DEFAULT_GROUP_ID = 0;
     public static final int GROUP_PANEL_WIDTH = 7;
@@ -100,6 +108,11 @@ public class BookmarkGrid extends ItemsGrid<BookmarksGridSlot, BookmarkGrid.Book
     protected final BookmarkGridGenerator gridGenerator;
 
     private boolean isDirty = false;
+
+    // recipe results on the current page that match the main NEI search text
+    private String searchText = "";
+    private List<BookmarksGridSlot> searchMask = null;
+    private final Set<BookmarksGridSlot> searchMatches = Collections.newSetFromMap(new IdentityHashMap<>());
 
     public BookmarkGrid() {
         this.groups.put(DEFAULT_GROUP_ID, new BookmarkGroup(BookmarkViewMode.DEFAULT));
@@ -350,16 +363,32 @@ public class BookmarkGrid extends ItemsGrid<BookmarksGridSlot, BookmarkGrid.Book
 
     private void sortIngredients() {
 
-        for (int itemIndex = 0; itemIndex < this.bookmarkItems.size(); itemIndex++) {
-            final BookmarkItem item = this.bookmarkItems.get(itemIndex);
+        // gather each group's items at the position of the group's first item (stable, linear)
+        final Map<Integer, List<BookmarkItem>> groupItems = new LinkedHashMap<>();
 
+        for (BookmarkItem item : this.bookmarkItems) {
             if (item.groupId != DEFAULT_GROUP_ID) {
-                final List<BookmarkItem> items = this.bookmarkItems.stream().filter(itm -> itm.groupId == item.groupId)
-                        .collect(Collectors.toList());
-                this.bookmarkItems.removeAll(items);
-                this.bookmarkItems.addAll(itemIndex, items);
-                itemIndex += items.size() - 1;
+                groupItems.computeIfAbsent(item.groupId, k -> new ArrayList<>()).add(item);
             }
+        }
+
+        if (!groupItems.isEmpty()) {
+            final List<BookmarkItem> sorted = new ArrayList<>(this.bookmarkItems.size());
+
+            for (BookmarkItem item : this.bookmarkItems) {
+                if (item.groupId == DEFAULT_GROUP_ID) {
+                    sorted.add(item);
+                } else {
+                    final List<BookmarkItem> items = groupItems.remove(item.groupId);
+
+                    if (items != null) {
+                        sorted.addAll(items);
+                    }
+                }
+            }
+
+            this.bookmarkItems.clear();
+            this.bookmarkItems.addAll(sorted);
         }
 
         for (Entry<Integer, BookmarkGroup> entry : this.groups.entrySet()) {
@@ -398,45 +427,53 @@ public class BookmarkGrid extends ItemsGrid<BookmarksGridSlot, BookmarkGrid.Book
             group.collapsedRecipes.removeIf(recipeId -> !recipeState.containsKey(recipeId));
 
             if (group.crafting != null) {
-                group.crafting.refresh(createChainItems(groupId), group.collapsedRecipes);
+                group.crafting.refreshIfChanged(createChainItems(groupId), group.collapsedRecipes);
             }
         }
 
     }
 
     public void sortItemsInsideGroup(int groupId) {
-        final int size = this.bookmarkItems.size();
-        int itemIndex = 0;
+        // gather each recipe's items at the position of the recipe's first item, results before ingredients
+        // (stable, linear)
+        final Map<RecipeId, List<BookmarkItem>> recipeItems = new LinkedHashMap<>();
 
-        while (itemIndex < size) {
-            final BookmarkItem item = this.bookmarkItems.get(itemIndex);
+        for (BookmarkItem item : this.bookmarkItems) {
             if (item.groupId == groupId && item.recipeId != null) {
-                final Map<Integer, Integer> sortingRank = new HashMap<>();
-                final List<BookmarkItem> sortedItems = new ArrayList<>();
-                final List<Integer> items = new ArrayList<>();
-
-                for (int index = itemIndex; index < size; index++) {
-                    if (item.equalsRecipe(this.bookmarkItems.get(index))) {
-                        sortingRank
-                                .put(index, this.bookmarkItems.get(index).type == BookmarkItemType.INGREDIENT ? 1 : -1);
-                        items.add(index);
-                    }
-                }
-
-                items.sort((a, b) -> sortingRank.get(a) - sortingRank.get(b));
-
-                for (int index : items) {
-                    sortedItems.add(this.bookmarkItems.get(index));
-                }
-
-                this.bookmarkItems.removeAll(sortedItems);
-                this.bookmarkItems.addAll(itemIndex, sortedItems);
-                itemIndex += sortedItems.size();
-            } else {
-                itemIndex++;
+                recipeItems.computeIfAbsent(item.recipeId, k -> new ArrayList<>()).add(item);
             }
         }
 
+        if (recipeItems.isEmpty()) {
+            return;
+        }
+
+        final List<BookmarkItem> sorted = new ArrayList<>(this.bookmarkItems.size());
+
+        for (BookmarkItem item : this.bookmarkItems) {
+            if (item.groupId == groupId && item.recipeId != null) {
+                final List<BookmarkItem> items = recipeItems.remove(item.recipeId);
+
+                if (items != null) {
+                    for (BookmarkItem recipeItem : items) {
+                        if (recipeItem.type != BookmarkItemType.INGREDIENT) {
+                            sorted.add(recipeItem);
+                        }
+                    }
+
+                    for (BookmarkItem recipeItem : items) {
+                        if (recipeItem.type == BookmarkItemType.INGREDIENT) {
+                            sorted.add(recipeItem);
+                        }
+                    }
+                }
+            } else {
+                sorted.add(item);
+            }
+        }
+
+        this.bookmarkItems.clear();
+        this.bookmarkItems.addAll(sorted);
     }
 
     @Override
@@ -448,6 +485,8 @@ public class BookmarkGrid extends ItemsGrid<BookmarksGridSlot, BookmarkGrid.Book
         if (this.gridGenerator.gridMask == null) {
             getMask();
         }
+
+        updateSearchMatches();
 
         if (!this.isEmpty() && this.gridGenerator.maxAbsoluteSlotIndex > 0) {
             final GroupingItem groupingItem = ItemPanels.bookmarkPanel.groupingItem;
@@ -1212,6 +1251,40 @@ public class BookmarkGrid extends ItemsGrid<BookmarksGridSlot, BookmarkGrid.Book
         this.onItemsChanged();
     }
 
+    /**
+     * Sets every recipe of a crafting group back to "nothing requested": recipes that feed other recipes go to their
+     * base multiplier 1 (= linked, no extra amount), all other recipes to 0. Plain items (no recipe) are not touched.
+     *
+     * @return false if the group is not in crafting mode
+     */
+    public boolean resetRecipeAmounts(int targetGroupId) {
+        final BookmarkGroup group = getGroup(targetGroupId);
+
+        if (group == null || group.crafting == null) {
+            return false;
+        }
+
+        final Set<RecipeId> recipeInMiddle = new HashSet<>(group.crafting.recipeInMiddle);
+        boolean changed = false;
+
+        for (BookmarkItem item : this.bookmarkItems) {
+            if (item.groupId == targetGroupId && item.recipeId != null && !item.emptyFactor()) {
+                final long multiplier = recipeInMiddle.contains(item.recipeId) ? 1 : 0;
+
+                if (item.multiplier != multiplier) {
+                    item.multiplier = multiplier;
+                    changed = true;
+                }
+            }
+        }
+
+        if (changed) {
+            this.onItemsChanged();
+        }
+
+        return true;
+    }
+
     public void shiftItemAmount(int targetItemIndex, long shift) {
         final BookmarkItem targetItem = getCalculatedItem(targetItemIndex);
         final BookmarkGroup group = getGroup(targetItem.groupId);
@@ -1302,6 +1375,7 @@ public class BookmarkGrid extends ItemsGrid<BookmarksGridSlot, BookmarkGrid.Book
 
         } else {
             super.beforeDrawItems(mousex, mousey, mouseContext);
+            drawSearchBackground();
         }
 
     }
@@ -1321,6 +1395,7 @@ public class BookmarkGrid extends ItemsGrid<BookmarksGridSlot, BookmarkGrid.Book
             }
         } else {
             super.afterDrawItems(mousex, mousey, mouseContext);
+            drawSearchOverlay();
         }
     }
 
@@ -1353,6 +1428,125 @@ public class BookmarkGrid extends ItemsGrid<BookmarksGridSlot, BookmarkGrid.Book
 
         }
 
+    }
+
+    private static String getSearchText() {
+        final SearchField field = LayoutManager.searchField;
+        return field != null && field.isVisible() ? field.text().trim() : "";
+    }
+
+    private static boolean isSearchMatch(BookmarkItem item, ItemFilter filter) {
+
+        if (item == null || item.recipeId == null || item.type != BookmarkItemType.RESULT || item.itemStack == null) {
+            return false;
+        }
+
+        try {
+            return filter.matches(item.itemStack);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private void updateSearchMatches() {
+        final String text = getSearchText();
+        final List<BookmarksGridSlot> mask = getMask();
+
+        if (text.equals(this.searchText) && mask == this.searchMask) {
+            return;
+        }
+
+        this.searchText = text;
+        this.searchMask = mask;
+        this.searchMatches.clear();
+
+        if (text.isEmpty()) {
+            return;
+        }
+
+        final ItemFilter filter = SearchField.getFilter(text);
+
+        for (BookmarksGridSlot slot : mask) {
+            if (isSearchMatch(slot.getBookmarkItem(), filter)) {
+                this.searchMatches.add(slot);
+            }
+        }
+    }
+
+    /**
+     * Switches to the next (or previous) page that holds a recipe result matching {@code text}, wrapping around.
+     *
+     * @return false when nothing in the bookmarks matches
+     */
+    public boolean gotoNextSearchMatch(String text, boolean backward) {
+        text = text.trim();
+        final int perPage = this.rows * this.columns;
+
+        if (text.isEmpty() || perPage == 0 || isEmpty()) {
+            return false;
+        }
+
+        getMask();
+
+        final ItemFilter filter = SearchField.getFilter(text);
+        final TreeSet<Integer> pages = new TreeSet<>();
+
+        for (Map.Entry<Integer, Integer> entry : this.gridGenerator.slotToItem.entrySet()) {
+            if (isSearchMatch(getCalculatedItem(entry.getValue()), filter)) {
+                pages.add(entry.getKey() / perPage);
+            }
+        }
+
+        if (pages.isEmpty()) {
+            return false;
+        }
+
+        Integer target = backward ? pages.lower(this.page) : pages.higher(this.page);
+
+        if (target == null) {
+            target = backward ? pages.last() : pages.first();
+        }
+
+        if (target != this.page) {
+            setPage(target);
+        }
+
+        return true;
+    }
+
+    private void drawSearchBackground() {
+        for (BookmarksGridSlot slot : this.searchMatches) {
+            final Rectangle4i rect = getSlotRect(slot.slotIndex);
+            NEIClientUtils.drawRect(rect.x, rect.y, rect.w, rect.h, SEARCH_MATCH_COLOR);
+        }
+    }
+
+    private void drawSearchOverlay() {
+
+        if (this.searchText.isEmpty()) {
+            return;
+        }
+
+        final boolean dimOthers = SearchField.searchInventories();
+
+        if (this.searchMatches.isEmpty() && !dimOthers) {
+            return;
+        }
+
+        NEIClientUtils.gl2DRenderContext(() -> {
+            for (BookmarksGridSlot slot : getMask()) {
+                final Rectangle4i rect = getSlotRect(slot.slotIndex);
+
+                if (this.searchMatches.contains(slot)) {
+                    NEIClientUtils.drawRect(rect.x, rect.y, rect.w, 1, SEARCH_OUTLINE_COLOR);
+                    NEIClientUtils.drawRect(rect.x, rect.y + rect.h - 1, rect.w, 1, SEARCH_OUTLINE_COLOR);
+                    NEIClientUtils.drawRect(rect.x, rect.y + 1, 1, rect.h - 2, SEARCH_OUTLINE_COLOR);
+                    NEIClientUtils.drawRect(rect.x + rect.w - 1, rect.y + 1, 1, rect.h - 2, SEARCH_OUTLINE_COLOR);
+                } else if (dimOthers) {
+                    NEIClientUtils.drawRect(rect.x, rect.y, rect.w, rect.h, SEARCH_DIM_COLOR);
+                }
+            }
+        });
     }
 
     protected void drawPoppingItem(BookmarksGridSlot slot, Rectangle4i rect, float currentScale) {

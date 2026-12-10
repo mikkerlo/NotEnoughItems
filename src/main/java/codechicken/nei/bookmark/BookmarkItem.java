@@ -462,19 +462,39 @@ public class BookmarkItem {
         return this.factor <= 0 || this.chance <= 0;
     }
 
+    // cached StackInfo.equalityHash of itemStack; recomputed if the itemStack field is reassigned
+    private ItemStack hashedStack;
+    private int hashedStackHash;
+
+    private int stackHash() {
+        final ItemStack stack = this.itemStack;
+
+        if (stack != this.hashedStack || stack == null) {
+            this.hashedStackHash = StackInfo.equalityHash(stack);
+            this.hashedStack = stack;
+        }
+
+        return this.hashedStackHash;
+    }
+
     @Override
     public int hashCode() {
-        return Objects.hash(this.groupId, this.fluidCellAmount, this.type.toInt(), this.recipeId);
+        return Objects.hash(this.groupId, this.fluidCellAmount, this.type.toInt(), this.recipeId, stackHash());
     }
 
     @Override
     public boolean equals(Object object) {
 
+        if (this == object) {
+            return true;
+        }
+
         if (object instanceof BookmarkItem item) {
             return this.groupId == item.groupId && this.type == item.type
                     && this.fluidCellAmount == item.fluidCellAmount
-                    && StackInfo.equalItemAndNBT(this.itemStack, item.itemStack, true)
-                    && (this.recipeId == item.recipeId || this.recipeId != null && this.recipeId.equals(item.recipeId));
+                    && (this.recipeId == item.recipeId || this.recipeId != null && this.recipeId.equals(item.recipeId))
+                    && stackHash() == item.stackHash()
+                    && StackInfo.equalItemAndNBT(this.itemStack, item.itemStack, true);
         }
 
         return false;

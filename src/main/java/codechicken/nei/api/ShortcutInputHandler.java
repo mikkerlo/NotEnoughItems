@@ -100,6 +100,11 @@ public abstract class ShortcutInputHandler {
                     return ItemPanels.bookmarkPanel.pullBookmarkItems(groupId, NEIClientUtils.shiftKey());
                 }
 
+                if (KeyManager.isHashDown("bookmark.reset_amounts", NEIClientUtils.CTRL_HASH)
+                        && ItemPanels.bookmarkPanel.getGrid().resetRecipeAmounts(groupId)) {
+                    return true;
+                }
+
                 if (KeyManager.isKeyDown("bookmark.chat_link") && NEIClientUtils.controlKey()) {
                     NEIClientUtils.sendChatItemLink(BookmarkPayload.of(groupId).toNBT());
                     return true;
@@ -511,6 +516,9 @@ public abstract class ShortcutInputHandler {
                 hotkeys.put(
                         KeyManager.getKeyName("bookmark.open_crafting_tree"),
                         NEIClientUtils.translate("bookmark.group.open_crafting_tree"));
+                hotkeys.put(
+                        KeyManager.getKeyName("bookmark.reset_amounts", NEIClientUtils.CTRL_HASH),
+                        NEIClientUtils.translate("bookmark.group.reset_amounts"));
             }
 
             if (BookmarkContainerInfo.getBookmarkContainerHandler(gui) != null) {
