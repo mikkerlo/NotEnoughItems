@@ -1149,6 +1149,7 @@ public class BookmarkPanel extends PanelWidget<BookmarkGrid> {
     /**
      * @param afterSync if the method returns true, run once the server has processed the pull clicks (and the cursor
      *                  cleanup), or right away if nothing was clicked; may be null
+     * @return false if there was nothing to pull from this container, or the held stack could not be put away
      */
     public boolean pullBookmarkItems(RecipeChainMath math, boolean shift, Runnable afterSync) {
         final GuiContainer guiContainer = NEIClientUtils.getGuiContainer();
@@ -1267,6 +1268,8 @@ public class BookmarkPanel extends PanelWidget<BookmarkGrid> {
                 clearTooltips();
                 return true;
             }
+
+            return false; // the held stack could not be put away, nothing was pulled
         }
 
         if (afterSync != null) {
@@ -1302,7 +1305,9 @@ public class BookmarkPanel extends PanelWidget<BookmarkGrid> {
             if (ServerSync.pending() && ticksLeft > 1) {
                 waitForServerSync(task, ticksLeft - 1);
             } else {
-                task.run();
+                // The reply is handled on the network thread, but slot updates received before it are only applied
+                // later in the tick (processReceivedPackets): wait one more tick so they are in.
+                ClientTaskScheduler.schedule(1, task);
             }
         });
     }
