@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import net.minecraft.client.gui.inventory.GuiContainer;
+import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.inventory.InventoryCraftResult;
 import net.minecraft.inventory.InventoryCrafting;
@@ -36,8 +37,9 @@ public interface IBookmarkContainerHandler {
      * <p>
      * Slots backed by the player's inventory and crafting grid / result slots are skipped wherever they are, so
      * containers that do not put the player's inventory last (e.g. a crafting table with an attached chest: result,
-     * grid, player inventory, then chest) are handled correctly. If no slot is backed by the player's inventory, the
-     * container is assumed to use the usual layout and every slot except the last 36 is returned.
+     * grid, player inventory, then chest) are handled correctly. Slots the player cannot take from (ghost / filter
+     * slots) are skipped as well. If no slot is backed by the player's inventory, the container is assumed to use the
+     * usual layout and every slot except the last 36 is returned.
      */
     default List<Integer> getStorageSlots(GuiContainer guiContainer) {
         final List<Slot> slots = guiContainer.inventorySlots.inventorySlots;
@@ -59,12 +61,15 @@ public interface IBookmarkContainerHandler {
             return storage;
         }
 
+        final EntityPlayer player = guiContainer.mc.thePlayer;
+
         for (int i = 0; i < slots.size(); i++) {
             final Slot slot = slots.get(i);
 
             if (!(slot.inventory instanceof InventoryPlayer) && !(slot.inventory instanceof InventoryCrafting)
                     && !(slot.inventory instanceof InventoryCraftResult)
-                    && !(slot instanceof SlotCrafting)) {
+                    && !(slot instanceof SlotCrafting)
+                    && slot.canTakeStack(player)) {
                 storage.add(i);
             }
         }
