@@ -411,6 +411,8 @@ public class ClientHandler {
              */
             if (NEIClientConfig.isLoaded()) KeyManager.tickKeyStates();
 
+            ClientTaskScheduler.tick();
+
             NEIController.updateUnlimitedItems(mc.thePlayer.inventory);
             if (mc.currentScreen == null) NEIController.processCreativeCycling(mc.thePlayer.inventory);
 

@@ -34,7 +34,7 @@ public class DefaultBookmarkContainerHandler implements IBookmarkContainerHandle
      * If either stack holds a fluid, both need the same NBT, so a filled fluid cell is not taken for an empty one.
      * Other items match as in crafting, so an item that got its NBT later is still pulled.
      */
-    private static boolean matches(ItemStack bookmarkItem, ItemStack stack) {
+    static boolean matches(ItemStack bookmarkItem, ItemStack stack) {
         if (StackInfo.getFluid(bookmarkItem) != null || StackInfo.getFluid(stack) != null) {
             return bookmarkItem.isItemEqual(stack) && StackInfo.equalItemAndNBT(bookmarkItem, stack, true);
         }

@@ -36,6 +36,8 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 
 import codechicken.lib.gui.GuiDraw;
+import codechicken.nei.BookmarkPanel;
+import codechicken.nei.ClientTaskScheduler;
 import codechicken.nei.ItemStackAmount;
 import codechicken.nei.KeyManager;
 import codechicken.nei.LRUCache;
@@ -1022,8 +1024,21 @@ public class GuiCraftingTree extends GuiContainer implements INEIGuiHandler, IGu
         }
 
         this.mc.displayGuiScreen(firstGui);
-        codechicken.nei.ItemPanels.bookmarkPanel.pullBookmarkItems(math, onlyMissing);
-        this.mc.displayGuiScreen(this);
+
+        if (!codechicken.nei.ItemPanels.bookmarkPanel.pullBookmarkItems(math, onlyMissing)) {
+            this.mc.displayGuiScreen(this);
+            return true;
+        }
+
+        // Stay on the container screen until the server has answered the clicks: if the tree were reopened right
+        // away, rejected clicks could not be resynced and the stack would stay on the cursor. The cursor cleanup
+        // in pullBookmarkItems runs first (same delay, scheduled earlier).
+        final GuiCraftingTree tree = this;
+        ClientTaskScheduler.schedule(BookmarkPanel.getPullSettleTicks() + 1, () -> {
+            if (tree.mc.currentScreen == firstGui && tree.mc.thePlayer.inventory.getItemStack() == null) {
+                tree.mc.displayGuiScreen(tree);
+            }
+        });
 
         return true;
     }

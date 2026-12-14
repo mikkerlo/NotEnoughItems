@@ -21,9 +21,21 @@ public class BookmarkContainerInfo {
         return handlerMap.containsKey(classz);
     }
 
+    /**
+     * Handlers that replace whatever another mod registered for that GUI class, looked up by class name so the
+     * registration order does not matter. The Tinkers' Construct Crafting Station handler moves one item per three
+     * clicks, and the server regularly rejects part of that burst, leaving the stack on the cursor.
+     */
+    private static final HashMap<String, IBookmarkContainerHandler> overrideByClassName = new HashMap<>();
+
+    static {
+        overrideByClassName.put("tconstruct.tools.gui.CraftingStationGui", new CompactBookmarkContainerHandler());
+    }
+
     public static IBookmarkContainerHandler getBookmarkContainerHandler(GuiContainer gui) {
         if (gui != null) {
-            return handlerMap.get(gui.getClass());
+            final IBookmarkContainerHandler override = overrideByClassName.get(gui.getClass().getName());
+            return override != null ? override : handlerMap.get(gui.getClass());
         }
         return null;
     }
