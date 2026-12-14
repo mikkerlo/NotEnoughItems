@@ -25,6 +25,9 @@ public class BookmarkContainerInfo {
      * Handlers that replace whatever another mod registered for that GUI class, looked up by class name so the
      * registration order does not matter. The Tinkers' Construct Crafting Station handler moves one item per three
      * clicks, and the server regularly rejects part of that burst, leaving the stack on the cursor.
+     * <p>
+     * Workaround: this replaces TConstruct's registration silently. Remove the entry once TConstruct's own handler is
+     * fixed (NEITConstructBookmarkContainerHandler.moveItems).
      */
     private static final HashMap<String, IBookmarkContainerHandler> overrideByClassName = new HashMap<>();
 

@@ -1144,6 +1144,14 @@ public class BookmarkPanel extends PanelWidget<BookmarkGrid> {
     }
 
     public boolean pullBookmarkItems(RecipeChainMath math, boolean shift) {
+        return pullBookmarkItems(math, shift, null);
+    }
+
+    /**
+     * @param afterSync if the method returns true, run once the server has processed the pull clicks (and the cursor
+     *                  cleanup), or right away if nothing was clicked; may be null
+     */
+    public boolean pullBookmarkItems(RecipeChainMath math, boolean shift, Runnable afterSync) {
         final GuiContainer guiContainer = NEIClientUtils.getGuiContainer();
         final IBookmarkContainerHandler containerHandler = BookmarkContainerInfo
                 .getBookmarkContainerHandler(guiContainer);
@@ -1246,22 +1254,65 @@ public class BookmarkPanel extends PanelWidget<BookmarkGrid> {
 
                 if (helmStackIndex != -1) {
                     FastTransferManager.clickSlot(guiContainer, helmStackIndex, 0, 0);
+                    runAfterServerSync(afterSync);
                 } else {
-                    scheduleCursorCleanup(guiContainer, pulledTypes);
+                    runAfterServerSync(() -> {
+                        if (putAwayPulledCursorStack(guiContainer, pulledTypes)) {
+                            runAfterServerSync(afterSync);
+                        } else if (afterSync != null) {
+                            afterSync.run();
+                        }
+                    });
                 }
 
                 clearTooltips();
+                return true;
             }
+        }
+
+        if (afterSync != null) {
+            afterSync.run();
         }
 
         return true;
     }
 
+    /** Longest wait for the server's answer, in case it never comes (e.g. an NEI version without sync replies). */
+    private static final int SERVER_SYNC_TIMEOUT_TICKS = 40;
+
     /**
-     * Ticks after a pull before the server has answered the clicks: one round trip (the player's ping, with some
-     * margin) plus a server and a client tick. 2 ticks in singleplayer, at most 10 ticks (half a second).
+     * Runs {@code task} once the server has processed everything sent so far (see {@link ServerSync}), at most
+     * {@link #SERVER_SYNC_TIMEOUT_TICKS} later. Without NEI on the server, waits an estimate based on the ping.
      */
-    public static int getPullSettleTicks() {
+    private static void runAfterServerSync(Runnable task) {
+        if (task == null) {
+            return;
+        }
+
+        ServerSync.request();
+
+        if (ServerSync.pending()) {
+            waitForServerSync(task, SERVER_SYNC_TIMEOUT_TICKS);
+        } else {
+            ClientTaskScheduler.schedule(getPingSettleTicks(), task);
+        }
+    }
+
+    private static void waitForServerSync(Runnable task, int ticksLeft) {
+        ClientTaskScheduler.schedule(1, () -> {
+            if (ServerSync.pending() && ticksLeft > 1) {
+                waitForServerSync(task, ticksLeft - 1);
+            } else {
+                task.run();
+            }
+        });
+    }
+
+    /**
+     * Ticks for the server to answer when there is no sync reply to wait for: one round trip (the player's ping, with
+     * some margin) plus a server and a client tick. 2 ticks in singleplayer, at most 10 ticks (half a second).
+     */
+    private static int getPingSettleTicks() {
         final Minecraft mc = Minecraft.getMinecraft();
         int ping = 150; // unknown: assume a remote server
 
@@ -1284,25 +1335,39 @@ public class BookmarkPanel extends PanelWidget<BookmarkGrid> {
 
     /**
      * If the server rejected part of the pull clicks, the stack can end up on the cursor (and would be dropped on the
-     * ground when the screen is closed). Once the server has answered, put such a stack into the player's inventory.
+     * ground when the screen is closed). Puts such a stack into the player's inventory, filling matching stacks first.
+     *
+     * @return whether any click was sent
      */
-    private static void scheduleCursorCleanup(GuiContainer guiContainer, List<ItemStack> pulledTypes) {
-        ClientTaskScheduler.schedule(getPullSettleTicks(), () -> {
-            final ItemStack held = guiContainer.mc.thePlayer != null
-                    ? guiContainer.mc.thePlayer.inventory.getItemStack()
-                    : null;
+    private static boolean putAwayPulledCursorStack(GuiContainer guiContainer, List<ItemStack> pulledTypes) {
+        final InventoryPlayer inventory = guiContainer.mc.thePlayer != null ? guiContainer.mc.thePlayer.inventory
+                : null;
 
-            if (held == null || guiContainer.mc.currentScreen != guiContainer) {
-                return;
+        if (inventory == null || inventory.getItemStack() == null
+                || guiContainer.mc.currentScreen != guiContainer
+                || pulledTypes.stream().noneMatch(type -> type.isItemEqual(inventory.getItemStack()))) {
+            return false;
+        }
+
+        boolean clicked = false;
+
+        while (inventory.getItemStack() != null) {
+            final int before = inventory.getItemStack().stackSize;
+            final int index = CompactBookmarkContainerHandler.findPlayerSlot(guiContainer, inventory.getItemStack());
+
+            if (index < 0) {
+                break;
             }
 
-            for (ItemStack type : pulledTypes) {
-                if (type.isItemEqual(held)) {
-                    FastTransferManager.dropHeldItem(guiContainer);
-                    return;
-                }
+            FastTransferManager.clickSlot(guiContainer, index, 0);
+            clicked = true;
+
+            if (inventory.getItemStack() != null && inventory.getItemStack().stackSize >= before) {
+                break;
             }
-        });
+        }
+
+        return clicked;
     }
 
     public void clearTooltips() {
