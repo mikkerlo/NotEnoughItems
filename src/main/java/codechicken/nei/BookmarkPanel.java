@@ -16,6 +16,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiPlayerInfo;
 import net.minecraft.client.gui.inventory.GuiContainer;
 import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.item.ItemStack;
@@ -1233,10 +1235,18 @@ public class BookmarkPanel extends PanelWidget<BookmarkGrid> {
             final int helmStackIndex = FastTransferManager.dropHeldItem(guiContainer);
 
             if (guiContainer.mc.thePlayer.inventory.getItemStack() == null) {
+                final List<ItemStack> pulledTypes = new ArrayList<>();
+
+                for (ItemStack stack : items) {
+                    pulledTypes.add(stack.copy());
+                }
+
                 containerHandler.pullBookmarkItemsFromContainer(guiContainer, items);
 
                 if (helmStackIndex != -1) {
                     FastTransferManager.clickSlot(guiContainer, helmStackIndex, 0, 0);
+                } else {
+                    scheduleCursorCleanup(guiContainer, pulledTypes);
                 }
 
                 clearTooltips();
@@ -1244,6 +1254,54 @@ public class BookmarkPanel extends PanelWidget<BookmarkGrid> {
         }
 
         return true;
+    }
+
+    /**
+     * Ticks after a pull before the server has answered the clicks: one round trip (the player's ping, with some
+     * margin) plus a server and a client tick. 2 ticks in singleplayer, at most 10 ticks (half a second).
+     */
+    public static int getPullSettleTicks() {
+        final Minecraft mc = Minecraft.getMinecraft();
+        int ping = 150; // unknown: assume a remote server
+
+        if (mc.isSingleplayer()) {
+            ping = 0;
+        } else if (mc.getNetHandler() != null && mc.thePlayer != null) {
+            final String name = mc.thePlayer.getCommandSenderName();
+
+            for (GuiPlayerInfo info : mc.getNetHandler().playerInfoList) {
+                if (name.equals(EnumChatFormatting.getTextWithoutFormattingCodes(info.name))) {
+                    ping = Math.max(0, info.responseTime);
+                    break;
+                }
+            }
+        }
+
+        final int ticks = (int) Math.ceil((ping * 1.25 + 100) / 50.0);
+        return Math.max(2, Math.min(10, ticks));
+    }
+
+    /**
+     * If the server rejected part of the pull clicks, the stack can end up on the cursor (and would be dropped on the
+     * ground when the screen is closed). Once the server has answered, put such a stack into the player's inventory.
+     */
+    private static void scheduleCursorCleanup(GuiContainer guiContainer, List<ItemStack> pulledTypes) {
+        ClientTaskScheduler.schedule(getPullSettleTicks(), () -> {
+            final ItemStack held = guiContainer.mc.thePlayer != null
+                    ? guiContainer.mc.thePlayer.inventory.getItemStack()
+                    : null;
+
+            if (held == null || guiContainer.mc.currentScreen != guiContainer) {
+                return;
+            }
+
+            for (ItemStack type : pulledTypes) {
+                if (type.isItemEqual(held)) {
+                    FastTransferManager.dropHeldItem(guiContainer);
+                    return;
+                }
+            }
+        });
     }
 
     public void clearTooltips() {
