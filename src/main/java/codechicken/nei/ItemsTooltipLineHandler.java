@@ -120,8 +120,16 @@ public class ItemsTooltipLineHandler implements ITooltipLineHandler {
         }
 
         private StacksText formatAmount(ItemStack stack, long amount) {
-            final long stackSize = StackInfo.isFluidDisplayItem(stack) ? FLUID_STACK_SIZE
-                    : Math.max(1, stack.getMaxStackSize());
+
+            if (StackInfo.isFluidDisplayItem(stack)) {
+                // fluids: plain litres; counting them in 144 L "stacks" read as e.g. x240 for 34560 L
+                return new StacksText(
+                        "",
+                        amount > 0 ? getPrefix(stack) + NEIClientUtils.formatSlotAmount(amount, true) : "",
+                        getColor(stack));
+            }
+
+            final long stackSize = Math.max(1, stack.getMaxStackSize());
             final long stacks = amount / stackSize;
             final long remainder = amount % stackSize;
             final String prefix = getPrefix(stack);
