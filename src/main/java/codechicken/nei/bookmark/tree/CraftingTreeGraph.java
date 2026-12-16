@@ -13,6 +13,7 @@ import codechicken.nei.recipe.Recipe.RecipeId;
 public class CraftingTreeGraph {
 
     public final List<ItemTreeSlot> roots = new ArrayList<>();
+    public final Set<ItemTreeSlot> rootSet = new HashSet<>();
     public final List<ItemTreeSlot> items = new ArrayList<>();
     public final Map<ItemTreeSlot, ItemTreeSlot> parentOf = new HashMap<>();
     public final Map<ItemTreeSlot, List<ItemTreeSlot>> childrenOf = new HashMap<>();
@@ -28,6 +29,8 @@ public class CraftingTreeGraph {
 
         this.roots.clear();
         this.roots.addAll(math.rootSlots);
+        this.rootSet.clear();
+        this.rootSet.addAll(math.rootSlots);
         this.items.clear();
         this.items.addAll(math.items);
         this.parentOf.clear();

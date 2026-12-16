@@ -228,7 +228,7 @@ class CraftingTreeCanvas {
     public ItemTreeSlot getCollapseArrowMouseOver(Point2D mouse) {
         return findVisibleNode(mouse, (node, local) -> {
             if (!this.graph.childrenOf.containsKey(node) || node.prefItem == null
-                    || this.collapsedRecipes.contains(node.prefItem.recipeId) && !this.graph.roots.contains(node)) {
+                    || this.collapsedRecipes.contains(node.prefItem.recipeId) && !this.graph.rootSet.contains(node)) {
                 return false;
             }
 
@@ -398,7 +398,7 @@ class CraftingTreeCanvas {
             drawStackSize(node, node.ingrItem.getStackSize(node.requestedAmount), point.x, point.y, true);
         } else if (node.requestedAmount > 0 && node.leftAmount > 0) {
             final long amount = hovered && node.prefItem != null
-                    && this.graph.roots.contains(node)
+                    && this.graph.rootSet.contains(node)
                     && this.collapsedRecipes.contains(node.prefItem.recipeId)
                     && NEIClientUtils.controlKey() ? node.currentRequestedAmount : node.requestedAmount;
 
@@ -462,7 +462,7 @@ class CraftingTreeCanvas {
     private void drawCollapseIcon(ItemTreeSlot node, Set<BookmarkItem> collapsedItems, boolean hover) {
 
         if (!this.graph.childrenOf.containsKey(node) || node.prefItem == null
-                || this.collapsedRecipes.contains(node.prefItem.recipeId) && !this.graph.roots.contains(node)) {
+                || this.collapsedRecipes.contains(node.prefItem.recipeId) && !this.graph.rootSet.contains(node)) {
             return;
         }
 

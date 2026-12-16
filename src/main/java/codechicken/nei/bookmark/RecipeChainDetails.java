@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 import net.minecraft.item.ItemStack;
@@ -117,7 +118,62 @@ public class RecipeChainDetails {
 
     public final Map<RecipeId, Set<RecipeId>> recipeRelations = new HashMap<>();
 
+    private List<Object[]> lastSignature = null;
+    private Set<RecipeId> lastCollapsedRecipes = null;
+
+    /**
+     * Same as {@link #refresh}, but does nothing when the chain items (position and every field the calculation reads)
+     * and the collapsed recipes are unchanged since the previous call.
+     */
+    public void refreshIfChanged(Map<Integer, BookmarkItem> chainItems, Set<RecipeId> collapsedRecipes) {
+        final List<Object[]> signature = new ArrayList<>(chainItems.size());
+
+        for (Map.Entry<Integer, BookmarkItem> entry : new TreeMap<>(chainItems).entrySet()) {
+            final BookmarkItem item = entry.getValue();
+            signature.add(
+                    new Object[] { entry.getKey(), item.groupId, item.type, item.multiplier, item.factor, item.chance,
+                            item.fluidCellAmount, item.recipeId, item.itemStack, item.permutations });
+        }
+
+        if (this.lastSignature != null && sameSignature(this.lastSignature, signature)
+                && this.lastCollapsedRecipes.equals(collapsedRecipes)) {
+            return;
+        }
+
+        refresh(chainItems, collapsedRecipes);
+        this.lastSignature = signature;
+        this.lastCollapsedRecipes = new HashSet<>(collapsedRecipes);
+    }
+
+    private static boolean sameSignature(List<Object[]> a, List<Object[]> b) {
+        if (a.size() != b.size()) {
+            return false;
+        }
+
+        for (int i = 0; i < a.size(); i++) {
+            final Object[] x = a.get(i);
+            final Object[] y = b.get(i);
+
+            // values for the scalar fields, identity for recipeId / itemStack / permutations
+            for (int j = 0; j < 7; j++) {
+                if (!x[j].equals(y[j])) {
+                    return false;
+                }
+            }
+
+            for (int j = 7; j < x.length; j++) {
+                if (x[j] != y[j]) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
     public void refresh(Map<Integer, BookmarkItem> chainItems, Set<RecipeId> collapsedRecipes) {
+        this.lastSignature = null;
+
         final Map<BookmarkItem, Integer> sortingChainItems = new HashMap<>();
 
         for (Map.Entry<Integer, BookmarkItem> entry : chainItems.entrySet()) {

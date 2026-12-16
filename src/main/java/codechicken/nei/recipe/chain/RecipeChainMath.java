@@ -5,9 +5,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 import net.minecraft.init.Blocks;
 import net.minecraft.item.Item;
@@ -61,6 +63,14 @@ public class RecipeChainMath {
 
     private final List<ItemStack> containerItemsBlacklist = new ArrayList<>();
 
+    // permutation key -> positions in recipeResults (non-empty results only); reset with the recipe index
+    private Map<String, List<Integer>> resultsByPermutation = null;
+    private final Map<BookmarkItem, List<BookmarkItem>> producerCandidates = new IdentityHashMap<>();
+
+    // permutation key -> positions in initialItems; reset on every refresh (callers replace initialItems freely)
+    private Map<String, List<Integer>> initialByPermutation = null;
+    private final Map<BookmarkItem, List<BookmarkItem>> initialCandidates = new IdentityHashMap<>();
+
     protected RecipeChainMath(List<BookmarkItem> recipeItems, Set<RecipeId> collapsedRecipes) {
         final Map<RecipeId, Long> multipliers = new HashMap<>();
 
@@ -92,11 +102,11 @@ public class RecipeChainMath {
             RecipeId maxRecipeId = null;
             long maxMultiplier = 0;
             int maxDepth = 0;
+            final Set<RecipeId> middleRecipes = collectMiddleRecipes(this.preferredItems);
 
             for (Map.Entry<RecipeId, Long> entry : multipliers.entrySet()) {
                 final RecipeId recipeId = entry.getKey();
-                if (!this.outputRecipes.containsKey(recipeId) && this.preferredItems.values().stream()
-                        .noneMatch(resItem -> resItem.recipeId.equals(recipeId))) {
+                if (!this.outputRecipes.containsKey(recipeId) && !middleRecipes.contains(recipeId)) {
                     final Map<BookmarkItem, BookmarkItem> references = new HashMap<>(this.preferredItems);
                     collectPreferredItems(recipeId, references, new HashSet<>());
                     removeLoop(recipeId, references, new HashSet<>());
@@ -119,11 +129,12 @@ public class RecipeChainMath {
             this.outputRecipes.put(maxRecipeId, multipliers.get(maxRecipeId));
         }
 
+        final Set<RecipeId> middleRecipes = collectMiddleRecipes(this.preferredItems);
+
         for (Map.Entry<RecipeId, Long> entry : multipliers.entrySet()) {
             final RecipeId recipeId = entry.getKey();
             final boolean isOutputRecipe = this.outputRecipes.containsKey(recipeId);
-            final boolean recipeInMiddle = this.preferredItems.values().stream()
-                    .anyMatch(resItem -> resItem.recipeId.equals(recipeId));
+            final boolean recipeInMiddle = middleRecipes.contains(recipeId);
 
             if (!isOutputRecipe && !recipeInMiddle) {
                 this.outputRecipes.put(recipeId, entry.getValue());
@@ -134,9 +145,96 @@ public class RecipeChainMath {
 
     }
 
+    private static Set<RecipeId> collectMiddleRecipes(Map<BookmarkItem, BookmarkItem> preferredItems) {
+        final Set<RecipeId> middleRecipes = new HashSet<>();
+
+        for (BookmarkItem resItem : preferredItems.values()) {
+            middleRecipes.add(resItem.recipeId);
+        }
+
+        return middleRecipes;
+    }
+
+    private static Map<String, List<Integer>> indexByPermutation(List<BookmarkItem> items, boolean skipEmptyFactor) {
+        final Map<String, List<Integer>> index = new HashMap<>();
+
+        for (int i = 0; i < items.size(); i++) {
+            final BookmarkItem item = items.get(i);
+
+            if (!skipEmptyFactor || !item.emptyFactor()) {
+                for (String key : item.permutations.keySet()) {
+                    index.computeIfAbsent(key, k -> new ArrayList<>()).add(i);
+                }
+            }
+        }
+
+        return index;
+    }
+
+    /**
+     * Items of {@code items} that share at least one permutation with {@code ingrItem} (same as
+     * {@code item.containsItems(ingrItem)}), in their original list order.
+     */
+    private static List<BookmarkItem> lookupByPermutation(Map<String, List<Integer>> index, List<BookmarkItem> items,
+            BookmarkItem ingrItem) {
+        final Set<Integer> positions = new TreeSet<>();
+
+        for (String key : ingrItem.permutations.keySet()) {
+            final List<Integer> found = index.get(key);
+
+            if (found != null) {
+                positions.addAll(found);
+            }
+        }
+
+        if (positions.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        final List<BookmarkItem> result = new ArrayList<>(positions.size());
+
+        for (int position : positions) {
+            result.add(items.get(position));
+        }
+
+        return result;
+    }
+
+    private List<BookmarkItem> getProducerCandidates(BookmarkItem ingrItem) {
+        List<BookmarkItem> candidates = this.producerCandidates.get(ingrItem);
+
+        if (candidates == null) {
+            if (this.resultsByPermutation == null) {
+                this.resultsByPermutation = indexByPermutation(this.recipeResults, true);
+            }
+
+            candidates = lookupByPermutation(this.resultsByPermutation, this.recipeResults, ingrItem);
+            this.producerCandidates.put(ingrItem, candidates);
+        }
+
+        return candidates;
+    }
+
+    private List<BookmarkItem> getInitialCandidates(BookmarkItem ingrItem) {
+        List<BookmarkItem> candidates = this.initialCandidates.get(ingrItem);
+
+        if (candidates == null) {
+            if (this.initialByPermutation == null) {
+                this.initialByPermutation = indexByPermutation(this.initialItems, false);
+            }
+
+            candidates = lookupByPermutation(this.initialByPermutation, this.initialItems, ingrItem);
+            this.initialCandidates.put(ingrItem, candidates);
+        }
+
+        return candidates;
+    }
+
     private void rebuildRecipeIndex() {
         this.ingredientsByRecipe.clear();
         this.resultsByRecipe.clear();
+        this.resultsByPermutation = null;
+        this.producerCandidates.clear();
 
         for (BookmarkItem item : this.recipeIngredients) {
             this.ingredientsByRecipe.computeIfAbsent(item.recipeId, k -> new ArrayList<>()).add(item);
@@ -157,8 +255,8 @@ public class RecipeChainMath {
                 BookmarkItem activeItem = null;
                 BookmarkItem prefItem = null;
 
-                for (BookmarkItem item : this.recipeResults) {
-                    if (!item.emptyFactor() && !visited.contains(item.recipeId) && item.containsItems(ingrItem)) {
+                for (BookmarkItem item : getProducerCandidates(ingrItem)) {
+                    if (!visited.contains(item.recipeId)) {
 
                         if ((activeItem == null || item.getAmount(1) > activeItem.getAmount(1)) && NEIClientUtils
                                 .areStacksSameTypeCraftingWithNBT(ingrItem.itemStack, item.itemStack)) {
@@ -185,14 +283,30 @@ public class RecipeChainMath {
     }
 
     private int getMaxDepth(RecipeId recipeId, Map<BookmarkItem, BookmarkItem> preferredItems) {
+        return getMaxDepth(recipeId, preferredItems, new HashMap<>());
+    }
+
+    private int getMaxDepth(RecipeId recipeId, Map<BookmarkItem, BookmarkItem> preferredItems,
+            Map<RecipeId, Integer> memo) {
+        final Integer cached = memo.get(recipeId);
+
+        if (cached != null) {
+            return cached;
+        }
+
         int maxDepth = 0;
 
-        for (BookmarkItem ingrItem : preferredItems.keySet()) {
-            if (!ingrItem.emptyFactor() && recipeId.equals(ingrItem.recipeId)) {
-                maxDepth = Math.max(maxDepth, getMaxDepth(preferredItems.get(ingrItem).recipeId, preferredItems) + 1);
+        for (BookmarkItem ingrItem : this.ingredientsByRecipe.getOrDefault(recipeId, Collections.emptyList())) {
+            if (!ingrItem.emptyFactor()) {
+                final BookmarkItem prefItem = preferredItems.get(ingrItem);
+
+                if (prefItem != null) {
+                    maxDepth = Math.max(maxDepth, getMaxDepth(prefItem.recipeId, preferredItems, memo) + 1);
+                }
             }
         }
 
+        memo.put(recipeId, maxDepth);
         return maxDepth;
     }
 
@@ -397,6 +511,8 @@ public class RecipeChainMath {
 
         this.preferredItems.clear();
         this.requiredAmount.clear();
+        this.initialByPermutation = null;
+        this.initialCandidates.clear();
         this.containerItemsCrafting.clear();
         this.containerItemsInventory.clear();
         this.containerItemsBlacklist.clear();
@@ -494,17 +610,15 @@ public class RecipeChainMath {
 
         // calculate existing initial items
         if (ingrAmount > 0) {
-            for (BookmarkItem item : this.initialItems) {
-                if (item.containsItems(ingrItem)) {
-                    final long newIngrAmount = addRequiredAmount(
-                            item,
-                            ingrAmount,
-                            item.getAmount(),
-                            this.containerItemsInventory);
-                    inventoryAmount += ingrAmount - newIngrAmount;
-                    if ((ingrAmount = newIngrAmount) == 0) {
-                        break;
-                    }
+            for (BookmarkItem item : getInitialCandidates(ingrItem)) {
+                final long newIngrAmount = addRequiredAmount(
+                        item,
+                        ingrAmount,
+                        item.getAmount(),
+                        this.containerItemsInventory);
+                inventoryAmount += ingrAmount - newIngrAmount;
+                if ((ingrAmount = newIngrAmount) == 0) {
+                    break;
                 }
             }
         }

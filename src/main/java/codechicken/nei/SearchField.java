@@ -12,6 +12,8 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.util.EnumChatFormatting;
 import net.minecraftforge.fluids.FluidStack;
 
+import org.lwjgl.input.Keyboard;
+
 import codechicken.lib.gui.GuiDraw;
 import codechicken.nei.ItemList.NothingItemFilter;
 import codechicken.nei.SearchTokenParser.ISearchParserProvider;
@@ -19,6 +21,7 @@ import codechicken.nei.api.IRecipeFilter;
 import codechicken.nei.api.IRecipeFilter.IRecipeFilterProvider;
 import codechicken.nei.api.ItemFilter;
 import codechicken.nei.api.ItemFilter.ItemFilterProvider;
+import codechicken.nei.bookmark.BookmarkGrid;
 import codechicken.nei.recipe.StackInfo;
 import codechicken.nei.util.TextHistory;
 
@@ -215,6 +218,20 @@ public class SearchField extends TextField implements ItemFilterProvider {
             lastclicktime = System.currentTimeMillis();
         }
         return super.handleClick(mousex, mousey, button);
+    }
+
+    @Override
+    public boolean handleKeyPress(int keyID, char keyChar) {
+
+        if (focused() && (keyID == Keyboard.KEY_RETURN || keyID == Keyboard.KEY_NUMPADENTER)) {
+            final BookmarkGrid grid = ItemPanels.bookmarkPanel.getGrid();
+
+            if (grid != null && grid.gotoNextSearchMatch(text(), NEIClientUtils.shiftKey())) {
+                return true;
+            }
+        }
+
+        return super.handleKeyPress(keyID, keyChar);
     }
 
     @Override
