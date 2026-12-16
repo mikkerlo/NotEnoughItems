@@ -16,6 +16,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiPlayerInfo;
 import net.minecraft.client.gui.inventory.GuiContainer;
 import net.minecraft.entity.player.InventoryPlayer;
 import net.minecraft.item.ItemStack;
@@ -1142,6 +1144,15 @@ public class BookmarkPanel extends PanelWidget<BookmarkGrid> {
     }
 
     public boolean pullBookmarkItems(RecipeChainMath math, boolean shift) {
+        return pullBookmarkItems(math, shift, null);
+    }
+
+    /**
+     * @param afterSync if the method returns true, run once the server has processed the pull clicks (and the cursor
+     *                  cleanup), or right away if nothing was clicked; may be null
+     * @return false if there was nothing to pull from this container, or the held stack could not be put away
+     */
+    public boolean pullBookmarkItems(RecipeChainMath math, boolean shift, Runnable afterSync) {
         final GuiContainer guiContainer = NEIClientUtils.getGuiContainer();
         final IBookmarkContainerHandler containerHandler = BookmarkContainerInfo
                 .getBookmarkContainerHandler(guiContainer);
@@ -1234,17 +1245,134 @@ public class BookmarkPanel extends PanelWidget<BookmarkGrid> {
             final int helmStackIndex = FastTransferManager.dropHeldItem(guiContainer);
 
             if (guiContainer.mc.thePlayer.inventory.getItemStack() == null) {
+                final List<ItemStack> pulledTypes = new ArrayList<>();
+
+                for (ItemStack stack : items) {
+                    pulledTypes.add(stack.copy());
+                }
+
                 containerHandler.pullBookmarkItemsFromContainer(guiContainer, items);
 
                 if (helmStackIndex != -1) {
                     FastTransferManager.clickSlot(guiContainer, helmStackIndex, 0, 0);
+                    runAfterServerSync(afterSync);
+                } else {
+                    runAfterServerSync(() -> {
+                        if (putAwayPulledCursorStack(guiContainer, pulledTypes)) {
+                            runAfterServerSync(afterSync);
+                        } else if (afterSync != null) {
+                            afterSync.run();
+                        }
+                    });
                 }
 
                 clearTooltips();
+                return true;
             }
+
+            return false; // the held stack could not be put away, nothing was pulled
+        }
+
+        if (afterSync != null) {
+            afterSync.run();
         }
 
         return true;
+    }
+
+    /** Longest wait for the server's answer, in case it never comes (e.g. an NEI version without sync replies). */
+    private static final int SERVER_SYNC_TIMEOUT_TICKS = 40;
+
+    /**
+     * Runs {@code task} once the server has processed everything sent so far (see {@link ServerSync}), at most
+     * {@link #SERVER_SYNC_TIMEOUT_TICKS} later. Without NEI on the server, waits an estimate based on the ping.
+     */
+    private static void runAfterServerSync(Runnable task) {
+        if (task == null) {
+            return;
+        }
+
+        ServerSync.request();
+
+        if (ServerSync.pending()) {
+            waitForServerSync(task, SERVER_SYNC_TIMEOUT_TICKS);
+        } else {
+            ClientTaskScheduler.schedule(getPingSettleTicks(), task);
+        }
+    }
+
+    private static void waitForServerSync(Runnable task, int ticksLeft) {
+        ClientTaskScheduler.schedule(1, () -> {
+            if (ServerSync.pending() && ticksLeft > 1) {
+                waitForServerSync(task, ticksLeft - 1);
+            } else {
+                // The reply is handled on the network thread, but slot updates received before it are only applied
+                // later in the tick (processReceivedPackets): wait one more tick so they are in.
+                ClientTaskScheduler.schedule(1, task);
+            }
+        });
+    }
+
+    /**
+     * Ticks for the server to answer when there is no sync reply to wait for: one round trip (the player's ping, with
+     * some margin) plus a server and a client tick. 2 ticks in singleplayer, at most 10 ticks (half a second).
+     */
+    private static int getPingSettleTicks() {
+        final Minecraft mc = Minecraft.getMinecraft();
+        int ping = 150; // unknown: assume a remote server
+
+        if (mc.isSingleplayer()) {
+            ping = 0;
+        } else if (mc.getNetHandler() != null && mc.thePlayer != null) {
+            final String name = mc.thePlayer.getCommandSenderName();
+
+            for (GuiPlayerInfo info : mc.getNetHandler().playerInfoList) {
+                if (name.equals(EnumChatFormatting.getTextWithoutFormattingCodes(info.name))) {
+                    ping = Math.max(0, info.responseTime);
+                    break;
+                }
+            }
+        }
+
+        final int ticks = (int) Math.ceil((ping * 1.25 + 100) / 50.0);
+        return Math.max(2, Math.min(10, ticks));
+    }
+
+    /**
+     * If the server rejected part of the pull clicks, the stack can end up on the cursor (and would be dropped on the
+     * ground when the screen is closed). Puts such a stack into the player's inventory, filling matching stacks first.
+     *
+     * @return whether any click was sent
+     */
+    private static boolean putAwayPulledCursorStack(GuiContainer guiContainer, List<ItemStack> pulledTypes) {
+        final InventoryPlayer inventory = guiContainer.mc.thePlayer != null ? guiContainer.mc.thePlayer.inventory
+                : null;
+
+        if (inventory == null || inventory.getItemStack() == null
+                || guiContainer.mc.currentScreen != guiContainer
+                || pulledTypes.stream().noneMatch(type -> type.isItemEqual(inventory.getItemStack()))) {
+            return false;
+        }
+
+        boolean clicked = false;
+
+        while (inventory.getItemStack() != null) {
+            final int before = inventory.getItemStack().stackSize;
+            final int index = CompactBookmarkContainerHandler.findPlayerSlot(guiContainer, inventory.getItemStack());
+
+            if (index < 0) {
+                break;
+            }
+
+            FastTransferManager.clickSlot(guiContainer, index, 0);
+            clicked = true;
+
+            if (inventory.getItemStack() != null && inventory.getItemStack().stackSize >= before) {
+                break;
+            }
+        }
+
+        return clicked;
     }
 
     public void clearTooltips() {

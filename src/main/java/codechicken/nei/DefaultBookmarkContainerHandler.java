@@ -15,10 +15,11 @@ public class DefaultBookmarkContainerHandler implements IBookmarkContainerHandle
     @Override
     public void pullBookmarkItemsFromContainer(GuiContainer guiContainer, ArrayList<ItemStack> bookmarkItems) {
         final List<Slot> slots = guiContainer.inventorySlots.inventorySlots;
+        final List<Integer> storageSlots = getStorageSlots(guiContainer);
         final FastTransferManager manager = new FastTransferManager();
 
         for (ItemStack bookmarkItem : bookmarkItems) {
-            for (int i = 0; i < slots.size() - 4 * 9; i++) {
+            for (int i : storageSlots) {
                 final Slot slot = slots.get(i);
                 if (slot.getHasStack() && matches(bookmarkItem, slot.getStack())) {
                     final int transferAmount = Math.min(bookmarkItem.stackSize, slot.getStack().stackSize);
@@ -33,7 +34,7 @@ public class DefaultBookmarkContainerHandler implements IBookmarkContainerHandle
      * If either stack holds a fluid, both need the same NBT, so a filled fluid cell is not taken for an empty one.
      * Other items match as in crafting, so an item that got its NBT later is still pulled.
      */
-    private static boolean matches(ItemStack bookmarkItem, ItemStack stack) {
+    static boolean matches(ItemStack bookmarkItem, ItemStack stack) {
         if (StackInfo.getFluid(bookmarkItem) != null || StackInfo.getFluid(stack) != null) {
             return bookmarkItem.isItemEqual(stack) && StackInfo.equalItemAndNBT(bookmarkItem, stack, true);
         }

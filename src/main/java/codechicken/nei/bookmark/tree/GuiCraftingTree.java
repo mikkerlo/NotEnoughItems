@@ -1022,8 +1022,19 @@ public class GuiCraftingTree extends GuiContainer implements INEIGuiHandler, IGu
         }
 
         this.mc.displayGuiScreen(firstGui);
-        codechicken.nei.ItemPanels.bookmarkPanel.pullBookmarkItems(math, onlyMissing);
-        this.mc.displayGuiScreen(this);
+
+        // Stay on the container screen until the server has processed the clicks: if the tree were reopened right
+        // away, rejected clicks could not be resynced and the stack would stay on the cursor.
+        final GuiCraftingTree tree = this;
+        final boolean pulled = codechicken.nei.ItemPanels.bookmarkPanel.pullBookmarkItems(math, onlyMissing, () -> {
+            if (tree.mc.currentScreen == firstGui && tree.mc.thePlayer.inventory.getItemStack() == null) {
+                tree.mc.displayGuiScreen(tree);
+            }
+        });
+
+        if (!pulled) {
+            this.mc.displayGuiScreen(this);
+        }
 
         return true;
     }
