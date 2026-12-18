@@ -1,5 +1,6 @@
 package codechicken.nei.recipe.chain;
 
+import java.util.AbstractMap;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -71,23 +72,132 @@ public class RecipeChainMath {
     private Map<String, List<Integer>> initialByPermutation = null;
     private final Map<BookmarkItem, List<BookmarkItem>> initialCandidates = new IdentityHashMap<>();
 
+    /**
+     * What the constructor works out from the chain's shape: which recipes become output recipes (in the order they
+     * went into {@link #outputRecipes}) and which of those also feed another recipe. Every bookmark of a recipe is
+     * saved with its own RecipeId, and the search for output recipes is by far the slowest part of a chain with a few
+     * hundred recipes. It only depends on the items and on whether each recipe's multiplier is 0, 1 or more, so a
+     * caller that knows none of that changed can pass the previous structure back and skip the search.
+     */
+    public static final class Structure {
+
+        /** Position in recipeResults of one result per output recipe, in outputRecipes insertion order. */
+        private final int[] outputResults;
+        /** Same order: true if that output recipe also feeds another recipe (its multiplier counts one higher). */
+        private final boolean[] inMiddle;
+
+        private Structure(int[] outputResults, boolean[] inMiddle) {
+            this.outputResults = outputResults;
+            this.inMiddle = inMiddle;
+        }
+    }
+
+    private Structure structure;
+
     protected RecipeChainMath(List<BookmarkItem> recipeItems, Set<RecipeId> collapsedRecipes) {
+        this(recipeItems, collapsedRecipes, null);
+    }
+
+    protected RecipeChainMath(List<BookmarkItem> recipeItems, Set<RecipeId> collapsedRecipes, Structure known) {
         final Map<RecipeId, Long> multipliers = new HashMap<>();
+        // Bookmarks of one recipe carry equal but separate RecipeIds, and RecipeId.equals compares every ingredient
+        // stack with its NBT. One shared instance per recipe turns the many map lookups below into identity checks.
+        final Map<RecipeId, RecipeId> sharedIds = new HashMap<>();
 
         for (BookmarkItem item : recipeItems) {
+            final BookmarkItem copy;
+            boolean result = false;
+
             if (item.recipeId == null || item.type == BookmarkItemType.ITEM) {
-                this.initialItems.add(item.copy());
+                copy = item.copy();
+                this.initialItems.add(copy);
             } else if (item.type == BookmarkItemType.INGREDIENT) {
-                this.recipeIngredients.add(item.copyWithMultiplier(0));
+                copy = item.copyWithMultiplier(0);
+                this.recipeIngredients.add(copy);
             } else {
-                this.recipeResults.add(item.copyWithMultiplier(0));
+                copy = item.copyWithMultiplier(0);
+                this.recipeResults.add(copy);
+                result = true;
+            }
+
+            if (copy.recipeId != null) {
+                copy.recipeId = sharedIds.computeIfAbsent(copy.recipeId, id -> id);
+            }
+
+            if (result) {
                 multipliers.put(
-                        item.recipeId,
-                        Math.max(multipliers.getOrDefault(item.recipeId, 0L), item.getMultiplier()));
+                        copy.recipeId,
+                        Math.max(multipliers.getOrDefault(copy.recipeId, 0L), item.getMultiplier()));
             }
         }
 
         rebuildRecipeIndex();
+
+        if (known != null && applyStructure(known, multipliers)) {
+            return;
+        }
+
+        findOutputRecipes(multipliers, collapsedRecipes);
+        this.structure = exportStructure();
+    }
+
+    /** The output recipes and middle flags this chain ended up with, to pass to the next chain of the same shape. */
+    public Structure getStructure() {
+        return this.structure;
+    }
+
+    private Structure exportStructure() {
+        final Map<RecipeId, Integer> resultPosition = new HashMap<>();
+
+        for (int i = 0; i < this.recipeResults.size(); i++) {
+            resultPosition.putIfAbsent(this.recipeResults.get(i).recipeId, i);
+        }
+
+        final Set<RecipeId> middleRecipes = collectMiddleRecipes(this.preferredItems);
+        final int[] outputResults = new int[this.outputRecipes.size()];
+        final boolean[] inMiddle = new boolean[this.outputRecipes.size()];
+        int index = 0;
+
+        for (RecipeId recipeId : this.outputRecipes.keySet()) {
+            final Integer position = resultPosition.get(recipeId);
+
+            if (position == null) {
+                return null;
+            }
+
+            outputResults[index] = position;
+            inMiddle[index] = middleRecipes.contains(recipeId);
+            index++;
+        }
+
+        return new Structure(outputResults, inMiddle);
+    }
+
+    /**
+     * Fills outputRecipes from a structure found for a chain of the same shape, with the current multipliers. Same
+     * values as the full search gives: a recipe that feeds another counts one higher, as in its last loop.
+     */
+    private boolean applyStructure(Structure known, Map<RecipeId, Long> multipliers) {
+
+        for (int position : known.outputResults) {
+            if (position < 0 || position >= this.recipeResults.size()) {
+                return false;
+            }
+        }
+
+        // Keys go in in the same order as the search put them, so the HashMap iterates them in the same order and
+        // refresh() walks the output recipes exactly as it would have.
+        for (int i = 0; i < known.outputResults.length; i++) {
+            final RecipeId recipeId = this.recipeResults.get(known.outputResults[i]).recipeId;
+            final long multiplier = multipliers.getOrDefault(recipeId, 0L);
+            this.outputRecipes.put(recipeId, known.inMiddle[i] ? Math.max(0, multiplier - 1) : multiplier);
+        }
+
+        this.structure = known;
+        return true;
+    }
+
+    private void findOutputRecipes(Map<RecipeId, Long> multipliers, Set<RecipeId> collapsedRecipes) {
 
         for (Map.Entry<RecipeId, Long> entry : multipliers.entrySet()) {
             if (entry.getValue() > 1 || collapsedRecipes.contains(entry.getKey())) {
@@ -98,7 +208,7 @@ public class RecipeChainMath {
         }
 
         while (true) {
-            Map<BookmarkItem, BookmarkItem> maxReference = Collections.emptyMap();
+            OverlayMap maxReference = null;
             RecipeId maxRecipeId = null;
             long maxMultiplier = 0;
             int maxDepth = 0;
@@ -107,7 +217,9 @@ public class RecipeChainMath {
             for (Map.Entry<RecipeId, Long> entry : multipliers.entrySet()) {
                 final RecipeId recipeId = entry.getKey();
                 if (!this.outputRecipes.containsKey(recipeId) && !middleRecipes.contains(recipeId)) {
-                    final Map<BookmarkItem, BookmarkItem> references = new HashMap<>(this.preferredItems);
+                    // A view over preferredItems that keeps this candidate's changes to itself. Copying the
+                    // whole map per candidate cost millions of entry copies on a chain of a few hundred recipes.
+                    final OverlayMap references = new OverlayMap(this.preferredItems);
                     collectPreferredItems(recipeId, references, new HashSet<>());
                     removeLoop(recipeId, references, new HashSet<>());
                     final int depth = getMaxDepth(recipeId, references);
@@ -121,11 +233,13 @@ public class RecipeChainMath {
                 }
             }
 
-            if (maxReference.isEmpty()) {
+            if (maxReference == null || maxReference.isEmpty()) {
                 break;
             }
 
-            this.preferredItems.putAll(maxReference);
+            // Same as putAll of a full copy: base entries are put back unchanged, and a base entry the candidate
+            // dropped stays, since putAll never removes. Only the candidate's own new entries change the map.
+            this.preferredItems.putAll(maxReference.added);
             this.outputRecipes.put(maxRecipeId, multipliers.get(maxRecipeId));
         }
 
@@ -143,6 +257,82 @@ public class RecipeChainMath {
             }
         }
 
+    }
+
+    /**
+     * preferredItems as one candidate recipe would see it: reads fall through to the shared map, writes and removals
+     * stay here. Removals only ever hide entries of the shared map from this view, they never touch the shared map.
+     */
+    private static final class OverlayMap extends AbstractMap<BookmarkItem, BookmarkItem> {
+
+        private final Map<BookmarkItem, BookmarkItem> base;
+        final Map<BookmarkItem, BookmarkItem> added = new HashMap<>();
+        private final Set<BookmarkItem> hidden = new HashSet<>();
+
+        OverlayMap(Map<BookmarkItem, BookmarkItem> base) {
+            this.base = base;
+        }
+
+        @Override
+        public BookmarkItem get(Object key) {
+            final BookmarkItem value = this.added.get(key);
+
+            if (value != null || this.added.containsKey(key)) {
+                return value;
+            }
+
+            return this.hidden.contains(key) ? null : this.base.get(key);
+        }
+
+        @Override
+        public boolean containsKey(Object key) {
+            return this.added.containsKey(key) || !this.hidden.contains(key) && this.base.containsKey(key);
+        }
+
+        @Override
+        public BookmarkItem put(BookmarkItem key, BookmarkItem value) {
+            final BookmarkItem previous = get(key);
+            this.added.put(key, value);
+            return previous;
+        }
+
+        @Override
+        public BookmarkItem remove(Object key) {
+            final BookmarkItem previous = get(key);
+            this.added.remove(key);
+
+            if (key instanceof BookmarkItem && this.base.containsKey(key)) {
+                this.hidden.add((BookmarkItem) key);
+            }
+
+            return previous;
+        }
+
+        @Override
+        public boolean isEmpty() {
+            return size() == 0;
+        }
+
+        @Override
+        public int size() {
+            int size = this.base.size() - this.hidden.size();
+
+            for (BookmarkItem key : this.added.keySet()) {
+                if (!this.base.containsKey(key) || this.hidden.contains(key)) {
+                    size++;
+                }
+            }
+
+            return size;
+        }
+
+        @Override
+        public Set<Map.Entry<BookmarkItem, BookmarkItem>> entrySet() {
+            final Map<BookmarkItem, BookmarkItem> merged = new HashMap<>(this.base);
+            merged.keySet().removeAll(this.hidden);
+            merged.putAll(this.added);
+            return merged.entrySet();
+        }
     }
 
     private static Set<RecipeId> collectMiddleRecipes(Map<BookmarkItem, BookmarkItem> preferredItems) {
@@ -407,7 +597,8 @@ public class RecipeChainMath {
             }
         }
 
-        visited.remove(currentRecipeId);
+        // visited is not cleared on the way back: the result is a set of reachable output recipes, which is the same
+        // whichever path reaches a recipe first, and walking every path again blew up on large shared sub-chains
     }
 
     public RecipeId createMasterRoot() {
@@ -443,6 +634,15 @@ public class RecipeChainMath {
 
     public static RecipeChainMath of(List<BookmarkItem> chainItems, Set<RecipeId> collapsedRecipes) {
         return new RecipeChainMath(chainItems, collapsedRecipes);
+    }
+
+    /**
+     * Like {@link #of(List, Set)}, reusing the output recipes found for an earlier chain. Only valid if the items,
+     * their order, the collapsed recipes and each recipe's multiplier class (0, 1, more) are all the same; null
+     * searches as usual. The result is meant for {@link #refresh()}, which rebuilds preferredItems from the outputs.
+     */
+    public static RecipeChainMath of(List<BookmarkItem> chainItems, Set<RecipeId> collapsedRecipes, Structure known) {
+        return new RecipeChainMath(chainItems, collapsedRecipes, known);
     }
 
     public static RecipeChainMath of(Recipe recipe, long multiplier) {

@@ -145,6 +145,26 @@ public class RecipeChainDetails {
         this.lastCollapsedRecipes = new HashSet<>(collapsedRecipes);
     }
 
+    private List<Object[]> lastShape = null;
+    private Set<RecipeId> lastShapeCollapsed = null;
+    private RecipeChainMath.Structure lastStructure = null;
+
+    /**
+     * Everything the output-recipe search reads, in the order the chain gets the items. Multipliers only count as 0, 1
+     * or more: the search compares them only against 1 and, for recipes at 0 or 1, against each other.
+     */
+    private static List<Object[]> shapeSignature(List<BookmarkItem> items) {
+        final List<Object[]> signature = new ArrayList<>(items.size());
+
+        for (BookmarkItem item : items) {
+            signature.add(
+                    new Object[] { item.groupId, item.type, Math.min(item.multiplier, 2L), item.factor, item.chance,
+                            item.fluidCellAmount, 0, item.recipeId, item.itemStack, item.permutations });
+        }
+
+        return signature;
+    }
+
     private static boolean sameSignature(List<Object[]> a, List<Object[]> b) {
         if (a.size() != b.size()) {
             return false;
@@ -186,8 +206,15 @@ public class RecipeChainDetails {
         this.recipeInMiddle.clear();
         this.calculatedItems.clear();
         this.recipeRelations.clear();
-        final RecipeChainMath math = RecipeChainMath.of(new ArrayList<>(chainItems.values()), collapsedRecipes)
-                .refresh();
+        final List<BookmarkItem> mathItems = new ArrayList<>(chainItems.values());
+        final List<Object[]> shape = shapeSignature(mathItems);
+        // A changed amount almost never changes which recipes are outputs, and finding them is the slow part.
+        final RecipeChainMath.Structure known = this.lastStructure != null && sameSignature(this.lastShape, shape)
+                && this.lastShapeCollapsed.equals(collapsedRecipes) ? this.lastStructure : null;
+        final RecipeChainMath math = RecipeChainMath.of(mathItems, collapsedRecipes, known).refresh();
+        this.lastShape = shape;
+        this.lastShapeCollapsed = new HashSet<>(collapsedRecipes);
+        this.lastStructure = math.getStructure();
 
         this.outputRecipes.addAll(math.outputRecipes.keySet());
 
