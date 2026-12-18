@@ -226,6 +226,7 @@ public class BookmarkGrid extends ItemsGrid<BookmarksGridSlot, BookmarkGrid.Book
 
         if (this.isDirty) {
             this.isDirty = false;
+            shareRecipeIds();
             this.bookmarkItems = new ArrayList<>(new LinkedHashSet<>(this.bookmarkItems));
             sortIngredients();
 
@@ -431,6 +432,29 @@ public class BookmarkGrid extends ItemsGrid<BookmarksGridSlot, BookmarkGrid.Book
             }
         }
 
+    }
+
+    /** One RecipeId instance per recipe, shared by every bookmark of it; see {@link #shareRecipeIds()}. */
+    private final Map<RecipeId, RecipeId> sharedRecipeIds = new HashMap<>();
+
+    /**
+     * Every bookmark line is saved with its own copy of the recipe id, and RecipeId.equals compares each ingredient
+     * stack with its NBT. The sorting and chain maps below key on recipe ids, so with hundreds of recipes those
+     * compares were a large part of every grid rebuild. Equal ids are interchangeable, so all bookmarks of a recipe get
+     * the same instance and the maps match by identity. An item only pays the full compare once.
+     */
+    private void shareRecipeIds() {
+
+        if (this.sharedRecipeIds.size() > 2 * this.bookmarkItems.size() + 64) {
+            // drop ids of recipes that were removed since
+            this.sharedRecipeIds.clear();
+        }
+
+        for (BookmarkItem item : this.bookmarkItems) {
+            if (item.recipeId != null) {
+                item.recipeId = this.sharedRecipeIds.computeIfAbsent(item.recipeId, id -> id);
+            }
+        }
     }
 
     public void sortItemsInsideGroup(int groupId) {
