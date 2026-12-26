@@ -405,22 +405,22 @@ public class BookmarkGrid extends ItemsGrid<BookmarksGridSlot, BookmarkGrid.Book
                 if (item.recipeId == null && item.type != BookmarkItemType.ITEM) {
                     item.type = BookmarkItemType.ITEM;
                 } else if (item.groupId == groupId && item.recipeId != null && item.type != BookmarkItemType.ITEM) {
+                    final RecipeId recipeId = sharedRecipeId(item.recipeId);
                     recipeState.put(
-                            item.recipeId,
-                            recipeState.getOrDefault(item.recipeId, 0)
-                                    | (item.type == BookmarkItemType.INGREDIENT ? 1 : 2));
+                            recipeId,
+                            recipeState.getOrDefault(recipeId, 0) | (item.type == BookmarkItemType.INGREDIENT ? 1 : 2));
                 }
             }
 
             for (BookmarkItem item : this.bookmarkItems) {
                 if (item.groupId == groupId && item.type != BookmarkItemType.ITEM
-                        && recipeState.getOrDefault(item.recipeId, 0) != 3) {
+                        && recipeState.getOrDefault(sharedRecipeId(item.recipeId), 0) != 3) {
 
                     if (item.type == BookmarkItemType.INGREDIENT) {
                         item.recipeId = null;
                     }
 
-                    recipeState.remove(item.recipeId);
+                    recipeState.remove(sharedRecipeId(item.recipeId));
                     item.type = BookmarkItemType.ITEM;
                 }
             }
@@ -434,26 +434,66 @@ public class BookmarkGrid extends ItemsGrid<BookmarksGridSlot, BookmarkGrid.Book
 
     }
 
-    /** One RecipeId instance per recipe, shared by every bookmark of it; see {@link #shareRecipeIds()}. */
-    private final Map<RecipeId, RecipeId> sharedRecipeIds = new HashMap<>();
+    /**
+     * Bookmark recipe id instance -> the instance shared by every bookmark of that recipe. Rebuilt from the current
+     * bookmarks on every dirty pass by {@link #shareRecipeIds()}. Only the sorting and chain maps use it; the bookmarks
+     * keep their own ids, so nothing that is saved changes.
+     */
+    private final Map<RecipeId, RecipeId> sharedRecipeIds = new IdentityHashMap<>();
 
     /**
-     * Every bookmark line is saved with its own copy of the recipe id, and RecipeId.equals compares each ingredient
+     * Every bookmark line is loaded with its own copy of the recipe id, and RecipeId.equals compares each ingredient
      * stack with its NBT. The sorting and chain maps below key on recipe ids, so with hundreds of recipes those
-     * compares were a large part of every grid rebuild. Equal ids are interchangeable, so all bookmarks of a recipe get
-     * the same instance and the maps match by identity. An item only pays the full compare once.
+     * compares were a large part of every grid rebuild. Looking up one shared instance per recipe lets the maps match
+     * by identity, and each item pays the full compare once per pass.
+     * <p>
+     * RecipeId.equals ignores the result in some cases (shapeless recipes, ids saved without a result), so ids are only
+     * shared when their results are the same too. A shared id therefore always holds the same data as the one it
+     * replaces in a map or a chain copy.
      */
     private void shareRecipeIds() {
-
-        if (this.sharedRecipeIds.size() > 2 * this.bookmarkItems.size() + 64) {
-            // drop ids of recipes that were removed since
-            this.sharedRecipeIds.clear();
-        }
+        final Map<SameDataRecipeId, RecipeId> byData = new HashMap<>();
+        this.sharedRecipeIds.clear();
 
         for (BookmarkItem item : this.bookmarkItems) {
-            if (item.recipeId != null) {
-                item.recipeId = this.sharedRecipeIds.computeIfAbsent(item.recipeId, id -> id);
+            if (item.recipeId != null && !this.sharedRecipeIds.containsKey(item.recipeId)) {
+                this.sharedRecipeIds.put(
+                        item.recipeId,
+                        byData.computeIfAbsent(new SameDataRecipeId(item.recipeId), k -> k.recipeId));
             }
+        }
+    }
+
+    private RecipeId sharedRecipeId(RecipeId recipeId) {
+        final RecipeId shared = recipeId == null ? null : this.sharedRecipeIds.get(recipeId);
+        return shared != null ? shared : recipeId;
+    }
+
+    private static final class SameDataRecipeId {
+
+        private final RecipeId recipeId;
+
+        private SameDataRecipeId(RecipeId recipeId) {
+            this.recipeId = recipeId;
+        }
+
+        @Override
+        public int hashCode() {
+            return this.recipeId.hashCode();
+        }
+
+        @Override
+        public boolean equals(Object object) {
+
+            if (!(object instanceof SameDataRecipeId other) || !this.recipeId.equals(other.recipeId)) {
+                return false;
+            }
+
+            final ItemStack result = this.recipeId.getResult();
+            final ItemStack otherResult = other.recipeId.getResult();
+
+            return result == null ? otherResult == null
+                    : otherResult != null && StackInfo.equalItemAndNBT(result, otherResult, true);
         }
     }
 
@@ -464,7 +504,7 @@ public class BookmarkGrid extends ItemsGrid<BookmarksGridSlot, BookmarkGrid.Book
 
         for (BookmarkItem item : this.bookmarkItems) {
             if (item.groupId == groupId && item.recipeId != null) {
-                recipeItems.computeIfAbsent(item.recipeId, k -> new ArrayList<>()).add(item);
+                recipeItems.computeIfAbsent(sharedRecipeId(item.recipeId), k -> new ArrayList<>()).add(item);
             }
         }
 
@@ -476,7 +516,7 @@ public class BookmarkGrid extends ItemsGrid<BookmarksGridSlot, BookmarkGrid.Book
 
         for (BookmarkItem item : this.bookmarkItems) {
             if (item.groupId == groupId && item.recipeId != null) {
-                final List<BookmarkItem> items = recipeItems.remove(item.recipeId);
+                final List<BookmarkItem> items = recipeItems.remove(sharedRecipeId(item.recipeId));
 
                 if (items != null) {
                     for (BookmarkItem recipeItem : items) {
@@ -655,11 +695,17 @@ public class BookmarkGrid extends ItemsGrid<BookmarksGridSlot, BookmarkGrid.Book
         for (int itemIndex = 0; itemIndex < this.bookmarkItems.size(); itemIndex++) {
             BookmarkItem item = this.bookmarkItems.get(itemIndex);
             if (item.groupId == groupId) {
-                chainItems.put(itemIndex, item.copy());
+                chainItems.put(itemIndex, chainCopy(item, item.copy()));
             }
         }
 
         return chainItems;
+    }
+
+    /** Chain copies use the shared recipe id, so the chain maps match by identity. The copies are never saved. */
+    private BookmarkItem chainCopy(BookmarkItem item, BookmarkItem copy) {
+        copy.recipeId = sharedRecipeId(item.recipeId);
+        return copy;
     }
 
     public RecipeChainMath createRecipeChainMath(int groupId) {
@@ -705,10 +751,12 @@ public class BookmarkGrid extends ItemsGrid<BookmarksGridSlot, BookmarkGrid.Book
                         && group.crafting.calculatedItems.containsKey(itemIndex)
                         && recipeId.equals(item.recipeId)) {
                     chainItems.add(
-                            item.copyWithMultiplier(
-                                    group.crafting.calculatedItems.get(itemIndex).getCalculatedMultiplier()));
+                            chainCopy(
+                                    item,
+                                    item.copyWithMultiplier(
+                                            group.crafting.calculatedItems.get(itemIndex).getCalculatedMultiplier())));
                 } else {
-                    chainItems.add(item.copy());
+                    chainItems.add(chainCopy(item, item.copy()));
                 }
 
             }
