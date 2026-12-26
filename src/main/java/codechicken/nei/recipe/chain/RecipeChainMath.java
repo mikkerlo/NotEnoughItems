@@ -99,10 +99,11 @@ public class RecipeChainMath {
     }
 
     protected RecipeChainMath(List<BookmarkItem> recipeItems, Set<RecipeId> collapsedRecipes, Structure known) {
+        // The bookmark grid hands in chain copies that already share one RecipeId instance per recipe (see
+        // BookmarkGrid.shareRecipeIds), so the map lookups below mostly match by identity. Ids are not merged here:
+        // RecipeId.equals ignores the result in some cases, and these copies' ids end up in calculatedItems and the
+        // crafting tree.
         final Map<RecipeId, Long> multipliers = new HashMap<>();
-        // Bookmarks of one recipe carry equal but separate RecipeIds, and RecipeId.equals compares every ingredient
-        // stack with its NBT. One shared instance per recipe turns the many map lookups below into identity checks.
-        final Map<RecipeId, RecipeId> sharedIds = new HashMap<>();
 
         for (BookmarkItem item : recipeItems) {
             final BookmarkItem copy;
@@ -118,10 +119,6 @@ public class RecipeChainMath {
                 copy = item.copyWithMultiplier(0);
                 this.recipeResults.add(copy);
                 result = true;
-            }
-
-            if (copy.recipeId != null) {
-                copy.recipeId = sharedIds.computeIfAbsent(copy.recipeId, id -> id);
             }
 
             if (result) {
