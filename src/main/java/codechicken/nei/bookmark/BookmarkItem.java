@@ -4,7 +4,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
@@ -293,7 +292,7 @@ public class BookmarkItem {
     }
 
     public BookmarkItem copyWithMultiplier(long multiplier) {
-        return new BookmarkItem(
+        final BookmarkItem copy = new BookmarkItem(
                 this.groupId,
                 multiplier,
                 this.factor,
@@ -302,6 +301,10 @@ public class BookmarkItem {
                 this.permutations,
                 this.recipeId,
                 this.type);
+        // the copy shares the stack, so it can share its hash instead of serializing the stack to NBT again
+        copy.hashedStack = this.hashedStack;
+        copy.hashedStackHash = this.hashedStackHash;
+        return copy;
     }
 
     public BookmarkItem copyWithAmount(long amount) {
@@ -479,7 +482,15 @@ public class BookmarkItem {
 
     @Override
     public int hashCode() {
-        return Objects.hash(this.groupId, this.fluidCellAmount, this.type.toInt(), this.recipeId, stackHash());
+        // Same value as Objects.hash(groupId, fluidCellAmount, type.toInt(), recipeId, stackHash()), without the
+        // varargs array and boxing: chain maps key on bookmark items and hash them hundreds of thousands of times.
+        int hash = 1;
+        hash = 31 * hash + this.groupId;
+        hash = 31 * hash + this.fluidCellAmount;
+        hash = 31 * hash + this.type.toInt();
+        hash = 31 * hash + (this.recipeId == null ? 0 : this.recipeId.hashCode());
+        hash = 31 * hash + stackHash();
+        return hash;
     }
 
     @Override
