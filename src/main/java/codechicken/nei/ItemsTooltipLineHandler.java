@@ -90,11 +90,17 @@ public class ItemsTooltipLineHandler implements ITooltipLineHandler {
 
             public final String stacks;
             public final String remainder;
+            public final Alignment remainderAlignment;
             public final int color;
 
             public StacksText(String stacks, String remainder, int color) {
+                this(stacks, remainder, Alignment.BottomRight, color);
+            }
+
+            public StacksText(String stacks, String remainder, Alignment remainderAlignment, int color) {
                 this.stacks = stacks;
                 this.remainder = remainder;
+                this.remainderAlignment = remainderAlignment;
                 this.color = color;
             }
         }
@@ -115,13 +121,26 @@ public class ItemsTooltipLineHandler implements ITooltipLineHandler {
             }
 
             if (!stacksText.remainder.isEmpty()) {
-                drawAmountText(stacksText.remainder, rect, stacksText.color, Alignment.BottomRight);
+                drawAmountText(stacksText.remainder, rect, stacksText.color, stacksText.remainderAlignment);
             }
         }
 
         private StacksText formatAmount(ItemStack stack, long amount) {
-            final long stackSize = StackInfo.isFluidDisplayItem(stack) ? FLUID_STACK_SIZE
-                    : Math.max(1, stack.getMaxStackSize());
+
+            final boolean isFluidDisplay = StackInfo.isFluidDisplayItem(stack);
+
+            if (isFluidDisplay && NEIClientConfig.showFluidAmountsInLitres()) {
+                // opt-in: plain litres instead of 144 L "stacks" (34560 L reads as x240 otherwise). Litre text is wider
+                // than a stack remainder, so it is left-aligned, as TotalAmountRenderer does for fluids, instead of
+                // running past the slot's left edge into the neighbouring slot's count.
+                return new StacksText(
+                        "",
+                        amount > 0 ? getPrefix(stack) + NEIClientUtils.formatSlotAmount(amount, true) : "",
+                        Alignment.BottomLeft,
+                        getColor(stack));
+            }
+
+            final long stackSize = isFluidDisplay ? FLUID_STACK_SIZE : Math.max(1, stack.getMaxStackSize());
             final long stacks = amount / stackSize;
             final long remainder = amount % stackSize;
             final String prefix = getPrefix(stack);

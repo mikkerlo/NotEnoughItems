@@ -560,6 +560,11 @@ public class NEIClientConfig {
         tag.getTag("inventory.showItemQuantityWidget").setComment("Show Item Quantity Widget").getBooleanValue(true);
         API.addOption(new OptionToggleButton("inventory.showItemQuantityWidget", true));
 
+        tag.getTag("inventory.fluidTooltipLitres")
+                .setComment("Show fluid amounts in litres in recipe tooltips instead of 144 L stacks")
+                .getBooleanValue(false);
+        API.addOption(new OptionToggleButton("inventory.fluidTooltipLitres", true));
+
         tag.getTag("inventory.autocrafting").setComment("Autocrafting").getBooleanValue(true);
         API.addOption(new OptionToggleButton("inventory.autocrafting", true));
 
@@ -1178,6 +1183,10 @@ public class NEIClientConfig {
 
     public static boolean showItemQuantityWidget() {
         return getBooleanSetting("inventory.showItemQuantityWidget");
+    }
+
+    public static boolean showFluidAmountsInLitres() {
+        return getBooleanSetting("inventory.fluidTooltipLitres");
     }
 
     public static boolean hideItemsUntilSearching() {
